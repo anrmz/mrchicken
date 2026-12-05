@@ -1,0 +1,14 @@
+# Local only
+_backup/
+mister_chicken_owner_demo_v4_real_products.html
+node_modules/
+.vercel/
+.env
+.env.*
+package-lock.json
+
+# Logs and OS files
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini

@@ -1,0 +1,9 @@
+{
+  "name": "mrchicken",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mister Chicken — frontend-only B2B ordering portal demo (HTML, CSS, vanilla JS).",
+  "scripts": {
+    "preview": "npx --yes serve ."
+  }
+}

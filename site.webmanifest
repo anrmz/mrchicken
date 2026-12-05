@@ -1,0 +1,23 @@
+{
+  "name": "Mister Chicken — Portail professionnel",
+  "short_name": "Mister Chicken",
+  "description": "Portail de commande B2B pour les professionnels — démonstration.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f4f1ea",
+  "theme_color": "#1d1a16",
+  "lang": "fr",
+  "icons": [
+    {
+      "src": "imgs/brand-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "imgs/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    }
+  ]
+}

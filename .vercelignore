@@ -1,0 +1,17 @@
+# Not deployed
+_backup/
+mister_chicken_owner_demo_v4_real_products.html
+
+# Full-resolution originals are kept in the repository but not deployed;
+# the app uses the optimised copies in imgs/products/.
+/imgs/*.webp
+/imgs/logo.png
+
+node_modules/
+.vercel/
+.env
+.env.*
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
