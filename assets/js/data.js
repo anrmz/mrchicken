@@ -6,7 +6,7 @@
   'use strict';
 
   const STORAGE = {
-    orders: 'mrchicken.orders.v2',
+    orders: 'mrchicken.orders.v3',
     basket: 'mrchicken.basket.v2',
     note: 'mrchicken.note.v2',
     customer: 'mrchicken.customer.v2',
@@ -206,6 +206,9 @@
       return d.getFullYear() + '-' + m + '-' + day;
     };
     const note = (fr, en, ar) => ({ fr: fr, en: en, ar: ar });
+    const history = (entries) => entries.map(function (entry) {
+      return Object.assign({ demo: true }, entry);
+    });
 
     return [
       {
@@ -215,33 +218,24 @@
         notes: note('Livraison avant 10h si possible.', 'Delivery before 10am if possible.', 'يُفضّل التسليم قبل الساعة 10 صباحاً.'),
         items: [{ id: 1, qty: 25 }, { id: 2, qty: 12 }, { id: 4, qty: 8 }],
         status: 'preparing', createdAt: at(300), updatedAt: at(70),
-        history: [
+        contactedAt: at(285), confirmedAt: at(240), preparingAt: at(70),
+        history: history([
           { status: 'new', at: at(300), by: 'customer' },
-          { status: 'review', at: at(285), by: 'supplier' },
+          { status: 'contacted', at: at(285), by: 'supplier', channel: 'phone' },
           { status: 'confirmed', at: at(240), by: 'supplier' },
           { status: 'preparing', at: at(70), by: 'supplier' }
-        ]
+        ])
       },
       {
         id: 'demo-1047', ref: 'MC-2026-1047', demo: true,
         business: 'Snack Le Gourmet', contact: 'Sara Benali', phone: '06 23 45 67 89',
         city: 'Tanger', address: 'Rue de la Liberté, Tanger', preferredDate: dateIn(2),
         notes: note('Merci de confirmer la disponibilité des cuisses.', 'Please confirm thigh availability.', 'يرجى تأكيد توفر الأفخاذ.'),
-        items: [{ id: 3, qty: 15, proposedQty: 12 }, { id: 6, qty: 10 }, { id: 4, qty: 8 }],
-        status: 'proposal', createdAt: at(1740), updatedAt: at(1500),
-        proposal: {
-          at: at(1500),
-          note: note(
-            'Nous disposons de 12 kg de cuisses pour cette semaine. Les autres quantités sont confirmées.',
-            'We have 12 kg of thighs available this week. The other quantities are confirmed.',
-            'لدينا 12 كغ من الأفخاذ هذا الأسبوع. الكميات الأخرى مؤكدة.'
-          )
-        },
-        history: [
-          { status: 'new', at: at(1740), by: 'customer' },
-          { status: 'review', at: at(1730), by: 'supplier' },
-          { status: 'proposal', at: at(1500), by: 'supplier' }
-        ]
+        items: [{ id: 3, qty: 15 }, { id: 6, qty: 10 }, { id: 4, qty: 8 }],
+        status: 'new', createdAt: at(55), updatedAt: at(55),
+        history: history([
+          { status: 'new', at: at(55), by: 'customer' }
+        ])
       },
       {
         id: 'demo-1046', ref: 'MC-2026-1046', demo: true,
@@ -249,8 +243,10 @@
         city: 'Tanger', address: 'Boulevard Pasteur, Tanger', preferredDate: dateIn(1),
         notes: note('Commande pour le service du soir.', 'Order for the evening service.', 'طلب لخدمة الفترة المسائية.'),
         items: [{ id: 1, qty: 30 }, { id: 5, qty: 18 }],
-        status: 'new', createdAt: at(35), updatedAt: at(35),
-        history: [{ status: 'new', at: at(35), by: 'customer' }]
+        status: 'new', createdAt: at(18), updatedAt: at(18),
+        history: history([
+          { status: 'new', at: at(18), by: 'customer' }
+        ])
       },
       {
         id: 'demo-1045', ref: 'MC-2026-1045', demo: true,
@@ -259,13 +255,14 @@
         notes: null,
         items: [{ id: 9, qty: 20 }, { id: 10, qty: 15 }, { id: 14, qty: 10 }],
         status: 'ready', createdAt: at(2880), updatedAt: at(120),
-        history: [
+        contactedAt: at(2870), confirmedAt: at(2810), preparingAt: at(2600), readyAt: at(120),
+        history: history([
           { status: 'new', at: at(2880), by: 'customer' },
-          { status: 'review', at: at(2860), by: 'supplier' },
-          { status: 'confirmed', at: at(2800), by: 'supplier' },
+          { status: 'contacted', at: at(2870), by: 'supplier', channel: 'phone' },
+          { status: 'confirmed', at: at(2810), by: 'supplier' },
           { status: 'preparing', at: at(2600), by: 'supplier' },
           { status: 'ready', at: at(120), by: 'supplier' }
-        ]
+        ])
       },
       {
         id: 'demo-1044', ref: 'MC-2026-1044', demo: true,
@@ -274,14 +271,15 @@
         notes: null,
         items: [{ id: 6, qty: 8 }, { id: 11, qty: 12 }, { id: 15, qty: 10 }],
         status: 'delivered', createdAt: at(5760), updatedAt: at(3000),
-        history: [
+        contactedAt: at(5750), confirmedAt: at(5700), preparingAt: at(5600), readyAt: at(5400), deliveredAt: at(3000),
+        history: history([
           { status: 'new', at: at(5760), by: 'customer' },
-          { status: 'review', at: at(5750), by: 'supplier' },
+          { status: 'contacted', at: at(5750), by: 'supplier', channel: 'phone' },
           { status: 'confirmed', at: at(5700), by: 'supplier' },
           { status: 'preparing', at: at(5600), by: 'supplier' },
           { status: 'ready', at: at(5400), by: 'supplier' },
           { status: 'delivered', at: at(3000), by: 'supplier' }
-        ]
+        ])
       },
       {
         id: 'demo-1043', ref: 'MC-2026-1043', demo: true,
@@ -290,35 +288,29 @@
         notes: note('Prévoir des conditionnements de 5 kg.', 'Please prepare 5 kg packs.', 'يرجى تجهيز عبوات من 5 كغ.'),
         items: [{ id: 2, qty: 12 }, { id: 7, qty: 20 }, { id: 13, qty: 12 }],
         status: 'confirmed', createdAt: at(1500), updatedAt: at(1380),
-        proposal: {
-          at: at(1450),
-          note: note('12 kg de filets sont disponibles, le reste de la demande est confirmé.', '12 kg of fillets are available; the rest of the request is confirmed.', 'يتوفر 12 كغ من الصدور، وباقي الطلب مؤكد.')
-        },
-        history: [
+        contactedAt: at(1490), confirmedAt: at(1380),
+        history: history([
           { status: 'new', at: at(1500), by: 'customer' },
-          { status: 'review', at: at(1490), by: 'supplier' },
-          { status: 'proposal', at: at(1450), by: 'supplier' },
-          { status: 'accepted', at: at(1400), by: 'customer' },
+          { status: 'contacted', at: at(1490), by: 'supplier', channel: 'whatsapp' },
           { status: 'confirmed', at: at(1380), by: 'supplier' }
-        ]
+        ])
       },
       {
         id: 'demo-1042', ref: 'MC-2026-1042', demo: true,
         business: 'Boucherie Centrale', contact: 'Omar Chraibi', phone: '06 78 90 12 34',
         city: 'Tanger', address: 'Marché central, Tanger', preferredDate: dateIn(2),
         notes: null,
-        items: [{ id: 5, qty: 12, proposedQty: 8 }, { id: 8, qty: 10 }],
-        status: 'proposal_rejected', createdAt: at(3480), updatedAt: at(3300),
-        proposal: {
-          at: at(3400),
-          note: note('8 kg de cou sont disponibles pour cette commande.', '8 kg of neck are available for this order.', 'يتوفر 8 كغ من الرقبة لهذا الطلب.')
-        },
-        history: [
-          { status: 'new', at: at(3480), by: 'customer' },
-          { status: 'review', at: at(3470), by: 'supplier' },
-          { status: 'proposal', at: at(3400), by: 'supplier' },
-          { status: 'proposal_rejected', at: at(3300), by: 'customer' }
-        ]
+        items: [{ id: 5, qty: 12 }, { id: 8, qty: 10 }],
+        status: 'delivered', createdAt: at(4320), updatedAt: at(3300),
+        contactedAt: at(4300), confirmedAt: at(4260), preparingAt: at(4200), readyAt: at(3900), deliveredAt: at(3300),
+        history: history([
+          { status: 'new', at: at(4320), by: 'customer' },
+          { status: 'contacted', at: at(4300), by: 'supplier', channel: 'phone' },
+          { status: 'confirmed', at: at(4260), by: 'supplier' },
+          { status: 'preparing', at: at(4200), by: 'supplier' },
+          { status: 'ready', at: at(3900), by: 'supplier' },
+          { status: 'delivered', at: at(3300), by: 'supplier' }
+        ])
       }
     ];
   }
@@ -328,11 +320,12 @@
     STORAGE: STORAGE,
     categories: categories,
     products: products,
-    statuses: ['new', 'review', 'proposal', 'accepted', 'proposal_rejected', 'confirmed', 'preparing', 'ready', 'delivered', 'cancelled'],
+    workflowSteps: ['new', 'confirmed', 'preparing', 'ready', 'delivered'],
+    statuses: ['new', 'confirmed', 'preparing', 'ready', 'delivered'],
     statusGroups: {
-      new: ['new', 'review'],
-      awaiting: ['proposal', 'accepted', 'proposal_rejected'],
-      preparing: ['confirmed', 'preparing'],
+      new: ['new'],
+      confirmed: ['confirmed'],
+      preparing: ['preparing'],
       ready: ['ready'],
       delivered: ['delivered']
     },

@@ -45,6 +45,8 @@
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5M3 17l9 5 9-5"/></symbol>
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.8 20h18.4z"/><path d="M12 9v5M12 17.5h.01"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><path d="M6 3h3l2 5-2.2 1.5a14 14 0 0 0 5.7 5.7L16 13l5 2v3a2 2 0 0 1-2.2 2A17 17 0 0 1 4 5.2 2 2 0 0 1 6 3z"/></symbol>
+
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s7-6 7-11a7 7 0 1 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/></symbol>
   <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7"/></symbol>
@@ -247,7 +249,7 @@
         <div>
           <p class="eyebrow" data-i18n="supplierEyebrow">Gestion fournisseur</p>
           <h1 id="dashboardPageTitle" data-i18n="supplierTitle">Espace fournisseur</h1>
-          <p data-i18n="supplierDesc">Examinez les demandes, ajustez les quantités et suivez chaque commande jusqu’à la livraison.</p>
+          <p data-i18n="supplierDesc">Appelez le client, confirmez la commande puis suivez la préparation et la livraison.</p>
         </div>
         <div class="page-head-actions">
           <button class="btn btn-secondary" type="button" data-action="reset-demo">
@@ -265,7 +267,7 @@
         <svg class="icon" aria-hidden="true"><use href="#i-info"></use></svg>
         <div>
           <p data-i18n="demoNotice">Prototype de démonstration : les demandes sont fictives et stockées uniquement dans ce navigateur. Aucune commande réelle, aucun paiement, aucune authentification.</p>
-          <p class="notice-hint" data-i18n="demoHint">Astuce démo : ouvrez « Mes demandes » pour jouer le rôle du client et accepter ou refuser une proposition de quantités.</p>
+          <p class="notice-hint" data-i18n="demoHint">Astuce démo : dans l’espace fournisseur, ouvrez une demande, contactez le client puis confirmez la commande.</p>
         </div>
       </div>
 
@@ -278,15 +280,15 @@
         </button>
         <button class="stat-card" type="button" data-status-filter="new" aria-pressed="false">
           <span class="stat-icon is-gold"><svg class="icon" aria-hidden="true"><use href="#i-spark"></use></svg></span>
-          <span class="stat-label" data-i18n="statNew">Nouvelles</span>
+          <span class="stat-label" data-i18n="statNew">Nouvelles demandes</span>
           <strong class="stat-value" id="statNewValue">0</strong>
-          <span class="stat-sub" data-i18n="statNewSub">À examiner</span>
+          <span class="stat-sub" data-i18n="statNewSub">À contacter</span>
         </button>
-        <button class="stat-card" type="button" data-status-filter="awaiting" aria-pressed="false">
-          <span class="stat-icon is-amber"><svg class="icon" aria-hidden="true"><use href="#i-clock"></use></svg></span>
-          <span class="stat-label" data-i18n="statAwaiting">En attente</span>
-          <strong class="stat-value" id="statAwaitingValue">0</strong>
-          <span class="stat-sub" data-i18n="statAwaitingSub">Confirmation client</span>
+        <button class="stat-card" type="button" data-status-filter="confirmed" aria-pressed="false">
+          <span class="stat-icon is-green"><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg></span>
+          <span class="stat-label" data-i18n="statConfirmed">Confirmées</span>
+          <strong class="stat-value" id="statConfirmedValue">0</strong>
+          <span class="stat-sub" data-i18n="statConfirmedSub">À préparer</span>
         </button>
         <button class="stat-card" type="button" data-status-filter="preparing" aria-pressed="false">
           <span class="stat-icon is-blue"><svg class="icon" aria-hidden="true"><use href="#i-box"></use></svg></span>
@@ -312,7 +314,7 @@
         <div class="panel-head dashboard-panel-head">
           <div>
             <h2 id="dashboardOrdersTitle" data-i18n="ordersPanelTitle">Demandes clients</h2>
-            <p data-i18n="ordersPanelDesc">Consultez les détails, proposez des quantités et faites avancer la commande.</p>
+            <p data-i18n="ordersPanelDesc">Appelez le client, confirmez la commande et faites avancer chaque demande.</p>
           </div>
           <div class="search-field panel-search">
             <svg class="icon" aria-hidden="true"><use href="#i-search"></use></svg>
@@ -496,36 +498,6 @@
 
 <dialog id="orderDialog" class="dialog dialog-xl" aria-labelledby="orderDialogTitle">
   <div class="dialog-shell" id="orderDialogContent"></div>
-</dialog>
-
-<dialog id="proposalDialog" class="dialog dialog-lg" aria-labelledby="proposalDialogTitle" aria-describedby="proposalDialogDesc">
-  <div class="dialog-shell">
-    <button class="icon-btn dialog-close" type="button" data-action="close-dialog" data-dialog="proposalDialog" data-i18n-aria="close" aria-label="Fermer">
-      <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
-    </button>
-    <div class="dialog-head">
-      <p class="eyebrow" id="proposalOrderRef"></p>
-      <h2 id="proposalDialogTitle" data-i18n="proposalDialogTitle">Proposer des quantités</h2>
-      <p id="proposalDialogDesc" data-i18n="proposalDialogDesc">Ajustez les quantités selon la disponibilité. Le client devra accepter ou refuser la proposition.</p>
-    </div>
-    <form id="proposalForm" novalidate>
-      <div class="dialog-body">
-        <div class="form-alert" id="proposalError" role="alert" hidden></div>
-        <div class="proposal-items" id="proposalItems"></div>
-        <div class="field proposal-note-field">
-          <label for="proposalNote" data-i18n="proposalNote">Note pour le client</label>
-          <textarea id="proposalNote" maxlength="500" rows="3" data-i18n-placeholder="proposalNotePlaceholder" placeholder="Expliquez l’ajustement de disponibilité…"></textarea>
-        </div>
-      </div>
-      <div class="dialog-footer">
-        <button class="btn btn-secondary" type="button" data-action="close-dialog" data-dialog="proposalDialog" data-i18n="cancel">Annuler</button>
-        <button class="btn btn-primary" type="submit">
-          <span data-i18n="sendProposal">Envoyer la proposition</span>
-          <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"></use></svg>
-        </button>
-      </div>
-    </form>
-  </div>
 </dialog>
 
 <dialog id="confirmDialog" class="dialog dialog-sm" aria-labelledby="confirmTitle" aria-describedby="confirmDesc">

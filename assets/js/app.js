@@ -9,7 +9,7 @@
   const I18N = window.MC_I18N;
   if (!DATA || !I18N) return;
 
-  const { STORAGE, categories, products, statusGroups } = DATA;
+  const { STORAGE, categories, products, statusGroups, workflowSteps } = DATA;
   const productById = new Map(products.map(function (p) { return [p.id, p]; }));
   const categoryById = new Map(categories.map(function (c) { return [c.id, c]; }));
 
@@ -33,8 +33,7 @@
     currentOrderId: null,
     currentOrderSource: 'customer',
     currentProductId: null,
-    detailQty: DEFAULT_QTY,
-    proposalOrderId: null
+    detailQty: DEFAULT_QTY
   };
 
   let pendingConfirm = null;
@@ -164,6 +163,34 @@
     return n;
   }
 
+  function normalizeMoroccanPhone(value) {
+    let digits = String(value == null ? '' : value).replace(/\D/g, '');
+    if (digits.indexOf('00') === 0) digits = digits.slice(2);
+    if (digits.indexOf('212') === 0) return digits;
+    if (digits.charAt(0) === '0') return '212' + digits.slice(1);
+    if (digits.length === 9) return '212' + digits;
+    return digits;
+  }
+
+  function phoneHref(value) {
+    const normalized = normalizeMoroccanPhone(value);
+    return normalized ? 'tel:+' + normalized : '';
+  }
+
+  function whatsappHref(order) {
+    const normalized = normalizeMoroccanPhone(order.phone);
+    if (!normalized) return '';
+    return 'https://wa.me/' + normalized + '?text=' + encodeURIComponent(t('whatsappMessage', { contact: order.contact, ref: order.ref }));
+  }
+
+  function historyStatusLabel(entry) {
+    if (entry.status === 'contacted') {
+      const channel = entry.channel === 'whatsapp' ? t('channelWhatsapp') : t('channelPhone');
+      return t('status_contacted') + ' · ' + channel;
+    }
+    return t('status_' + entry.status);
+  }
+
   function icon(name) {
     return '<svg class="icon" aria-hidden="true"><use href="#i-' + name + '"></use></svg>';
   }
@@ -183,10 +210,11 @@
   }
 
   function statusTone(status) {
-    if (status === 'new' || status === 'review') return 'is-gold';
-    if (status === 'proposal' || status === 'proposal_rejected') return 'is-amber';
-    if (status === 'delivered' || status === 'confirmed') return 'is-green';
-    if (status === 'cancelled') return 'is-red';
+    if (status === 'new') return 'is-gold';
+    if (status === 'confirmed') return 'is-green';
+    if (status === 'preparing') return 'is-blue';
+    if (status === 'ready') return 'is-teal';
+    if (status === 'delivered') return 'is-green';
     return '';
   }
 
@@ -438,6 +466,77 @@
   }
 
   /* -------------------------------- orders -------------------------------- */
+  const LEGACY_STATUS_MAP = {
+    review: 'new',
+    proposal: 'new',
+    proposal_rejected: 'new',
+    accepted: 'confirmed',
+    cancelled: 'new'
+  };
+
+  function normalizeOrder(raw) {
+    if (!raw || !Array.isArray(raw.items)) return null;
+    const order = Object.assign({}, raw);
+    const mapped = LEGACY_STATUS_MAP[order.status] || order.status;
+    order.status = workflowSteps.indexOf(mapped) !== -1 ? mapped : 'new';
+    order.items = order.items.map(function (item) {
+      return { id: Number(item.id), qty: clampQty(item.qty) };
+    }).filter(function (item) { return productById.has(item.id); });
+    if (!order.items.length) return null;
+
+    delete order.proposal;
+    order.demo = !!order.demo;
+    order.createdAt = order.createdAt || nowISO();
+    order.updatedAt = order.updatedAt || order.createdAt;
+
+    const history = [];
+    (Array.isArray(order.history) ? order.history : []).forEach(function (entry) {
+      if (!entry) return;
+      const status = LEGACY_STATUS_MAP[entry.status] || entry.status;
+      if (workflowSteps.indexOf(status) === -1 && status !== 'contacted') return;
+      const previous = history[history.length - 1];
+      if (previous && previous.status === status) return;
+      const normalizedEntry = Object.assign({}, entry, { status: status });
+      if (normalizedEntry.demo == null) normalizedEntry.demo = order.demo;
+      history.push(normalizedEntry);
+    });
+    order.history = history;
+
+    if (!order.history.length) {
+      order.history = [{ status: 'new', at: order.createdAt, by: 'customer', demo: order.demo }];
+    }
+    const last = order.history[order.history.length - 1];
+    if (last.status !== order.status) {
+      order.history.push({ status: order.status, at: order.updatedAt, by: 'supplier', demo: order.demo });
+    }
+
+    function firstAt(status) {
+      for (let i = 0; i < order.history.length; i += 1) {
+        if (order.history[i].status === status) return order.history[i].at;
+      }
+      return null;
+    }
+
+    order.contactedAt = order.contactedAt || firstAt('contacted');
+    order.confirmedAt = order.confirmedAt || firstAt('confirmed');
+    order.preparingAt = order.preparingAt || firstAt('preparing');
+    order.readyAt = order.readyAt || firstAt('ready');
+    order.deliveredAt = order.deliveredAt || firstAt('delivered');
+    return order;
+  }
+
+  function normalizeOrders(list) {
+    return (Array.isArray(list) ? list : []).map(normalizeOrder).filter(Boolean);
+  }
+
+  function loadOrders() {
+    const current = readJSON(STORAGE.orders, null);
+    if (Array.isArray(current)) return normalizeOrders(current);
+    const legacy = readJSON('mrchicken.orders.v2', null);
+    if (Array.isArray(legacy)) return normalizeOrders(legacy);
+    return normalizeOrders(DATA.seedOrders(Date.now()));
+  }
+
   function findOrder(id) {
     return state.orders.filter(function (order) { return order.id === id; })[0] || null;
   }
@@ -468,34 +567,71 @@
   function nextAction(order) {
     switch (order.status) {
       case 'new':
-        return { type: 'advance', label: t('actionReview'), cls: 'btn-primary' };
-      case 'review':
-        return { type: 'propose', label: t('actionPropose'), cls: 'btn-primary' };
-      case 'accepted':
-        return { type: 'advance', label: t('actionConfirm'), cls: 'btn-primary' };
-      case 'proposal_rejected':
-        return { type: 'propose', label: t('actionRevise'), cls: 'btn-primary' };
+        return { type: 'open-order', label: t('actionCallCustomer'), cls: 'btn-primary', icon: 'phone' };
       case 'confirmed':
-        return { type: 'advance', label: t('actionPrepare'), cls: 'btn-primary' };
+        return { type: 'prepare', label: t('actionPrepare'), cls: 'btn-primary', icon: 'box' };
       case 'preparing':
-        return { type: 'advance', label: t('actionReady'), cls: 'btn-primary' };
+        return { type: 'ready', label: t('actionReady'), cls: 'btn-primary', icon: 'truck' };
       case 'ready':
-        return { type: 'advance', label: t('actionDeliver'), cls: 'btn-primary' };
+        return { type: 'deliver', label: t('actionDeliver'), cls: 'btn-primary', icon: 'check' };
       default:
         return null;
     }
   }
 
-  function actionButton(order) {
-    const action = nextAction(order);
+  function detailAction(order) {
+    if (order.status === 'new') {
+      return { type: 'confirm-order', label: t('actionConfirmOrder'), cls: 'btn-primary', icon: 'check' };
+    }
+    return nextAction(order);
+  }
+
+  function actionButton(order, context) {
+    const action = context === 'detail' ? detailAction(order) : nextAction(order);
     if (!action) {
-      if (order.status === 'proposal') {
-        return '<span class="waiting-chip">' + icon('clock') + esc(t('waitingCustomer')) + '</span>';
-      }
-      return '';
+      return '<span class="completed-chip">' + icon('check') + esc(t('completedState')) + '</span>';
     }
     return '<button class="btn ' + action.cls + ' btn-sm" type="button" data-action="' + action.type +
-      '" data-id="' + esc(order.id) + '">' + esc(action.label) + '</button>';
+      '" data-id="' + esc(order.id) + '">' + icon(action.icon) + esc(action.label) + '</button>';
+  }
+
+  function detailsButton(order) {
+    return '<button class="btn btn-secondary btn-sm" type="button" data-action="open-order" data-id="' + esc(order.id) + '">' + esc(t('actionDetails')) + '</button>';
+  }
+
+  function orderActionCell(order) {
+    const action = nextAction(order);
+    if (!action) {
+      return '<span class="completed-chip">' + icon('check') + esc(t('completedState')) + '</span>' + detailsButton(order);
+    }
+    if (action.type === 'open-order') return actionButton(order);
+    return actionButton(order) + detailsButton(order);
+  }
+
+  function nextStepMarkup(order) {
+    const action = nextAction(order);
+    return '<span class="next-step"><span>' + esc(t('nextActionLabel')) + '</span><strong>' +
+      esc(action ? action.label : t('completedState')) + '</strong></span>';
+  }
+
+  function statusTimestamp(order, status) {
+    if (status === 'new') return order.createdAt;
+    return order[status + 'At'] || null;
+  }
+
+  function orderProgressMarkup(order) {
+    const currentIndex = workflowSteps.indexOf(order.status);
+    const steps = workflowSteps.map(function (status, index) {
+      let stateClass = '';
+      if (index < currentIndex) stateClass = ' is-done';
+      else if (index === currentIndex) stateClass = ' is-current';
+      const at = statusTimestamp(order, status);
+      return '<li class="workflow-step' + stateClass + '">' +
+        '<span class="workflow-dot" aria-hidden="true">' + (index < currentIndex ? icon('check') : String(index + 1)) + '</span>' +
+        '<span class="workflow-text"><strong>' + esc(t('status_' + status)) + '</strong>' +
+        (at ? '<small>' + esc(formatDate(at, true)) + '</small>' : '') + '</span></li>';
+    }).join('');
+    return '<ol class="workflow-track">' + steps + '</ol>';
   }
 
   /* ---------------------------- customer orders --------------------------- */
@@ -562,7 +698,7 @@
     const map = {
       statTotalValue: 'all',
       statNewValue: 'new',
-      statAwaitingValue: 'awaiting',
+      statConfirmedValue: 'confirmed',
       statPreparingValue: 'preparing',
       statReadyValue: 'ready',
       statDeliveredValue: 'delivered'
@@ -585,7 +721,7 @@
     const groups = [
       ['all', t('filterAll')],
       ['new', t('filterNew')],
-      ['awaiting', t('filterAwaiting')],
+      ['confirmed', t('filterConfirmed')],
       ['preparing', t('filterPreparing')],
       ['ready', t('filterReady')],
       ['delivered', t('filterDelivered')]
@@ -606,9 +742,8 @@
       '<td class="items-cell">' + esc(orderItemNames(order, 2)) + '</td>' +
       '<td class="weight-cell">' + formatWeight(orderTotal(order)) + '</td>' +
       '<td class="date-cell">' + esc(formatDate(order.createdAt)) + '</td>' +
-      '<td>' + statusBadge(order.status) + '</td>' +
-      '<td class="action-cell">' + actionButton(order) +
-      '<button class="btn btn-secondary btn-sm" type="button" data-action="open-order" data-id="' + esc(order.id) + '">' + esc(t('actionDetails')) + '</button></td>' +
+      '<td><div class="status-cell">' + statusBadge(order.status) + nextStepMarkup(order) + '</div></td>' +
+      '<td class="action-cell">' + orderActionCell(order) + '</td>' +
       '</tr>';
   }
 
@@ -623,8 +758,8 @@
       '<div class="order-card-items">' + esc(orderItemNames(order, 3)) + '</div>' +
       '<div class="order-card-meta"><span>' + esc(t('tableWeight')) + ' <strong>' + formatWeight(orderTotal(order)) + '</strong></span>' +
       '<span>' + esc(t('tableDate')) + ' <strong>' + esc(formatDate(order.createdAt)) + '</strong></span></div>' +
-      '<div class="order-card-foot">' + (actionButton(order) || '<span></span>') +
-      '<button class="btn btn-secondary btn-sm" type="button" data-action="open-order" data-id="' + esc(order.id) + '">' + esc(t('actionDetails')) + '</button></div>' +
+      '<div class="order-card-next">' + nextStepMarkup(order) + '</div>' +
+      '<div class="order-card-foot">' + orderActionCell(order) + '</div>' +
       '</article>';
   }
 
@@ -856,7 +991,7 @@
       status: 'new',
       createdAt: timestamp,
       updatedAt: timestamp,
-      history: [{ status: 'new', at: timestamp, by: 'customer' }]
+      history: [{ status: 'new', at: timestamp, by: 'customer', demo: false }]
     };
 
     state.orders.push(order);
@@ -890,8 +1025,9 @@
     const history = order.history && order.history.length ? order.history : [{ status: order.status, at: order.updatedAt, by: 'system' }];
     return history.map(function (entry, index) {
       const current = index === history.length - 1 ? ' is-current' : '';
+      const sample = entry.demo ? '<span class="timeline-tag">' + esc(t('sampleBadge')) + '</span>' : '';
       return '<li class="' + current.trim() + '"><span class="timeline-dot" aria-hidden="true"></span>' +
-        '<strong>' + esc(t('status_' + entry.status)) + '</strong>' +
+        '<strong>' + esc(historyStatusLabel(entry)) + sample + '</strong>' +
         '<span>' + esc(formatDate(entry.at, true)) + ' · ' + esc(byLabel(entry.by)) + '</span></li>';
     }).join('');
   }
@@ -900,68 +1036,41 @@
     return order.items.map(function (item) {
       const product = productById.get(item.id);
       const name = product ? localized(product.name) : '—';
-      const adjusted = item.proposedQty != null && item.proposedQty !== item.qty;
-      const qtyHtml = adjusted
-        ? '<span class="item-old">' + formatWeight(item.qty) + '</span>' + formatWeight(item.proposedQty) +
-          '<span class="item-adjusted">' + esc(t('proposedQty')) + '</span>'
-        : formatWeight(item.qty);
-      const image = product ? '<img src="imgs/products/' + esc(product.image) + '.webp" alt="" width="36" height="36" loading="lazy">' : '';
+      const image = product
+        ? '<img src="imgs/products/' + esc(product.image) + '.webp" alt="" width="44" height="44" loading="lazy">'
+        : '<span class="item-thumb-empty" aria-hidden="true"></span>';
       return '<div class="item-row">' + image +
         '<span class="item-name">' + esc(name) + '</span>' +
-        '<span class="item-qty">' + qtyHtml + '</span></div>';
+        '<span class="item-qty">' + formatWeight(item.qty) + '</span></div>';
     }).join('');
   }
 
-  function proposalBoxMarkup(order) {
-    if (!order.proposal) return '';
-    const lines = order.items.map(function (item) {
-      const product = productById.get(item.id);
-      const name = product ? localized(product.name) : '—';
-      const proposed = item.proposedQty != null ? item.proposedQty : item.qty;
-      const old = item.proposedQty != null && item.proposedQty !== item.qty
-        ? '<span class="old">' + formatWeight(item.qty) + '</span>' : '';
-      return '<div class="proposal-line"><span>' + esc(name) + '</span>' +
-        '<span class="proposed">' + old + formatWeight(proposed) + '</span></div>';
-    }).join('');
-
-    let stateHtml = '';
-    if (order.status === 'proposal') {
-      if (state.currentOrderSource === 'customer') {
-        stateHtml = '<div class="proposal-state"><span>' + icon('clock') + '</span><div><strong>' + esc(t('proposalWaitingTitle')) + '</strong><br>' +
-          esc(t('proposalWaitingDesc')) + '</div></div>';
-      } else {
-        stateHtml = '<div class="proposal-state"><span>' + icon('clock') + '</span><div>' + esc(t('waitingCustomer')) + '</div></div>';
-      }
-    } else if (order.status === 'proposal_rejected') {
-      stateHtml = '<div class="proposal-state is-no"><span>' + icon('x') + '</span><div><strong>' + esc(t('proposalRejectedTitle')) + '</strong><br>' +
-        esc(t('proposalRejectedDesc')) + '</div></div>';
-    } else {
-      stateHtml = '<div class="proposal-state is-ok"><span>' + icon('check') + '</span><div><strong>' + esc(t('proposalAcceptedTitle')) + '</strong><br>' +
-        esc(t('proposalAcceptedDesc')) + '</div></div>';
-    }
-
-    return '<div class="proposal-box">' +
-      '<h3>' + icon('layers') + esc(t('proposalTitle')) + '</h3>' +
-      '<p class="proposal-meta">' + esc(t('proposalMeta', { date: formatDate(order.proposal.at, true) })) + '</p>' +
-      '<p class="proposal-message">' + esc(localized(order.proposal.note)) + '</p>' +
-      '<div class="proposal-lines">' + lines + '</div>' +
-      stateHtml +
+  function contactActionsMarkup(order) {
+    const tel = phoneHref(order.phone);
+    const wa = whatsappHref(order);
+    if (!tel && !wa) return '';
+    return '<div class="contact-actions">' +
+      (tel ? '<a class="btn btn-primary" href="' + esc(tel) + '">' + icon('phone') + esc(t('actionCallCustomer')) + '</a>' : '') +
+      (wa ? '<a class="btn btn-secondary" href="' + esc(wa) + '" target="_blank" rel="noopener noreferrer">' + icon('chat') + esc(t('whatsappCustomer')) + '</a>' : '') +
       '</div>';
   }
 
+  function timelineLegendMarkup(order) {
+    const hasSample = (order.history || []).some(function (entry) { return entry.demo; });
+    if (!hasSample) return '';
+    return '<p class="timeline-legend">' + icon('info') + '<span>' + esc(t('timelineLegend')) + '</span></p>';
+  }
+
   function orderFooterActions(order) {
+    const supplier = state.currentOrderSource === 'dashboard';
     let buttons = '';
-    if (state.currentOrderSource === 'dashboard') {
-      const action = nextAction(order);
+    if (supplier) {
+      const action = detailAction(order);
       if (action) {
-        buttons += '<button class="btn ' + action.cls + '" type="button" data-action="' + action.type + '" data-id="' + esc(order.id) + '">' + esc(action.label) + '</button>';
-      } else if (order.status === 'proposal') {
-        buttons += '<span class="waiting-chip">' + icon('clock') + esc(t('waitingCustomer')) + '</span>';
+        buttons += '<button class="btn ' + action.cls + '" type="button" data-action="' + action.type + '" data-id="' + esc(order.id) + '">' + icon(action.icon) + esc(action.label) + '</button>';
+      } else {
+        buttons += '<span class="completed-chip">' + icon('check') + esc(t('completedState')) + '</span>';
       }
-    }
-    if (state.currentOrderSource === 'customer' && order.status === 'proposal') {
-      buttons += '<button class="btn btn-primary" type="button" data-action="accept-proposal" data-id="' + esc(order.id) + '">' + icon('check') + esc(t('acceptProposal')) + '</button>' +
-        '<button class="btn btn-danger-line" type="button" data-action="reject-proposal" data-id="' + esc(order.id) + '">' + esc(t('rejectProposal')) + '</button>';
     }
     return '<div class="dialog-footer order-footer-actions">' +
       '<div class="left">' + buttons + '</div>' +
@@ -974,135 +1083,64 @@
     const content = $('#orderDialogContent');
     if (!order || !content) return;
     state.currentOrderId = id;
+    const supplier = state.currentOrderSource === 'dashboard';
 
     const preferred = order.preferredDate ? formatDate(order.preferredDate) : t('notProvided');
     const notes = order.notes ? localized(order.notes) : t('noNotes');
-    const phoneHref = 'tel:' + String(order.phone || '').replace(/[^\d+]/g, '');
+    const tel = phoneHref(order.phone);
+    const confirmedMeta = order.confirmedAt
+      ? '<span>' + esc(t('confirmedAtLabel')) + ' ' + esc(formatDate(order.confirmedAt, true)) + '</span>' : '';
+    const deliveredMeta = order.deliveredAt
+      ? '<span>' + esc(t('deliveredAtLabel')) + ' ' + esc(formatDate(order.deliveredAt, true)) + '</span>' : '';
 
     content.innerHTML =
       '<button class="icon-btn dialog-close" type="button" data-action="close-dialog" data-dialog="orderDialog" aria-label="' + esc(t('close')) + '">' + icon('x') + '</button>' +
       '<div class="dialog-head">' +
-      '<p class="eyebrow">' + esc(order.ref) + '</p>' +
-      '<h2 id="orderDialogTitle">' + esc(t('orderDetailTitle')) + '</h2>' +
+      '<p class="eyebrow">' + esc(order.ref) + (order.demo ? ' · ' + esc(t('sampleBadge')) : '') + '</p>' +
+      '<h2 id="orderDialogTitle">' + esc(order.business) + '</h2>' +
+      '<p class="order-dialog-sub">' + esc(t('orderDetailTitle')) + '</p>' +
       '<div class="order-detail-meta">' + statusBadge(order.status) + demoTag(order) +
-      '<time>' + esc(t('createdAt')) + ' ' + esc(formatDate(order.createdAt, true)) + '</time></div>' +
+      '<time>' + esc(t('createdAt')) + ' ' + esc(formatDate(order.createdAt, true)) + '</time>' +
+      confirmedMeta + deliveredMeta +
+      '</div>' +
       '</div>' +
       '<div class="dialog-body">' +
-      '<div class="status-note ' + statusTone(order.status) + '">' + icon('info') + '<div>' + esc(t('statusDesc_' + order.status)) + '</div></div>' +
-      '<div class="detail-summary-grid" style="margin-top:14px">' +
+      '<div class="status-note ' + statusTone(order.status) + '">' + icon('info') + '<div><strong>' + esc(t('status_' + order.status)) + '</strong><p>' + esc(t('statusDesc_' + order.status)) + '</p></div></div>' +
+      '<div class="detail-summary-grid">' +
       '<div class="summary-tile"><span>' + esc(t('tableWeight')) + '</span><strong>' + formatWeight(orderTotal(order)) + '</strong></div>' +
       '<div class="summary-tile"><span>' + esc(t('preferredDelivery')) + '</span><strong>' + esc(preferred) + '</strong></div>' +
       '<div class="summary-tile"><span>' + esc(t('tableRef')) + '</span><strong>' + esc(order.ref) + '</strong></div>' +
       '</div>' +
+      '<section class="detail-section"><h3>' + icon('truck') + esc(t('workflowTitle')) + '</h3>' + orderProgressMarkup(order) + '</section>' +
       '<section class="detail-section"><h3>' + icon('box') + esc(t('requestedItems')) + '</h3><div class="item-list">' + orderItemsMarkup(order) + '</div></section>' +
-      proposalBoxMarkup(order) +
       '<section class="detail-section"><h3>' + icon('user') + esc(t('customerInfo')) + '</h3>' +
       '<div class="customer-grid">' +
       '<div class="customer-block"><span>' + esc(t('businessLabel')) + '</span><strong>' + esc(order.business) + '</strong></div>' +
       '<div class="customer-block"><span>' + esc(t('contactLabel')) + '</span><strong>' + esc(order.contact) + '</strong></div>' +
-      '<div class="customer-block"><span>' + esc(t('phoneLabel')) + '</span><strong><a href="' + esc(phoneHref) + '">' + esc(order.phone) + '</a></strong></div>' +
+      '<div class="customer-block"><span>' + esc(t('phoneLabel')) + '</span><strong>' + (tel ? '<a href="' + esc(tel) + '">' + esc(order.phone) + '</a>' : esc(order.phone)) + '</strong></div>' +
       '<div class="customer-block"><span>' + esc(t('cityLabel')) + '</span><strong>' + esc(order.city) + '</strong></div>' +
       '<div class="customer-block" style="grid-column:1/-1"><span>' + esc(t('deliveryAddress')) + '</span><strong>' + esc(order.address || t('notProvided')) + '</strong></div>' +
-      '</div></section>' +
+      '</div>' +
+      (supplier ? contactActionsMarkup(order) + '<p class="contact-hint">' + icon('info') + '<span>' + esc(t('contactHint')) + '</span></p>' : '') +
+      '</section>' +
       '<section class="detail-section"><h3>' + icon('note') + esc(t('notes')) + '</h3><p class="detail-copy">' + esc(notes) + '</p></section>' +
-      '<section class="detail-section"><h3>' + icon('clock') + esc(t('timeline')) + '</h3><ul class="timeline">' + timelineMarkup(order) + '</ul></section>' +
+      '<section class="detail-section"><h3>' + icon('clock') + esc(t('timeline')) + '</h3><ul class="timeline">' + timelineMarkup(order) + '</ul>' + timelineLegendMarkup(order) + '</section>' +
       '</div>' +
       orderFooterActions(order);
-  }
-
-  /* ------------------------------- proposal ------------------------------- */
-  function renderProposalItems(orderId) {
-    const order = findOrder(orderId);
-    const wrap = $('#proposalItems');
-    if (!order || !wrap) return;
-
-    wrap.innerHTML = order.items.map(function (item) {
-      const product = productById.get(item.id);
-      const name = product ? localized(product.name) : '—';
-      const value = item.proposedQty != null ? item.proposedQty : item.qty;
-      return '<div class="proposal-item">' +
-        (product ? '<img src="imgs/products/' + esc(product.image) + '.webp" alt="" width="38" height="38" loading="lazy">' : '<span></span>') +
-        '<div class="proposal-item-name">' + esc(name) +
-        '<small>' + esc(t('proposalRequested', { qty: formatWeight(item.qty) })) + '</small></div>' +
-        '<div class="proposal-input"><input class="proposal-qty" type="number" inputmode="decimal" min="0.1" max="' + MAX_QTY + '" step="' + STEP + '" value="' + value + '" data-id="' + item.id + '" aria-label="' + esc(t('proposalProposed') + ' — ' + name) + '"><span class="unit">' + esc(t('kg')) + '</span></div>' +
-        '</div>';
-    }).join('');
-  }
-
-  function openProposalDialog(orderId) {
-    const order = findOrder(orderId);
-    if (!order) return;
-    state.proposalOrderId = orderId;
-
-    const ref = $('#proposalOrderRef');
-    if (ref) ref.textContent = order.ref + ' · ' + order.business;
-
-    if (order.proposal && order.proposal.note) {
-      $('#proposalNote').value = localized(order.proposal.note);
-    } else {
-      $('#proposalNote').value = t('proposalNoteDefault');
-    }
-
-    const error = $('#proposalError');
-    if (error) { error.hidden = true; error.textContent = ''; }
-    $$('.proposal-qty').forEach(function (input) { input.removeAttribute('aria-invalid'); });
-
-    renderProposalItems(orderId);
-    showDialog('proposalDialog');
-  }
-
-  function submitProposal(event) {
-    event.preventDefault();
-    const order = findOrder(state.proposalOrderId);
-    if (!order) return;
-
-    const inputs = $$('.proposal-qty');
-    const values = {};
-    let valid = true;
-    inputs.forEach(function (input) {
-      const value = Math.round(Number(input.value) * 2) / 2;
-      if (!isFinite(value) || value <= 0) {
-        valid = false;
-        input.setAttribute('aria-invalid', 'true');
-      } else {
-        input.removeAttribute('aria-invalid');
-        values[input.getAttribute('data-id')] = value;
-      }
-    });
-
-    const error = $('#proposalError');
-    if (!valid) {
-      if (error) { error.textContent = t('proposalInvalid'); error.hidden = false; }
-      return;
-    }
-
-    const note = $('#proposalNote').value.trim() || t('proposalNoteDefault');
-    const timestamp = nowISO();
-
-    order.items.forEach(function (item) {
-      if (values[String(item.id)] != null) item.proposedQty = values[String(item.id)];
-    });
-    order.proposal = { at: timestamp, note: triple(note) };
-    order.status = 'proposal';
-    order.updatedAt = timestamp;
-    order.history.push({ status: 'proposal', at: timestamp, by: 'supplier' });
-    saveOrders();
-
-    closeDialog('proposalDialog');
-    renderAll();
-    if (document.getElementById('orderDialog').open) renderOrderDialog(order.id);
-    toast(t('proposalSent'));
   }
 
   /* -------------------------------- confirm ------------------------------- */
   function confirmCopy(type) {
     if (type === 'clearBasket') {
-      return { title: t('clearBasketTitle'), desc: t('clearBasketDesc'), confirm: t('clearBasketConfirm') };
+      return { title: t('clearBasketTitle'), desc: t('clearBasketDesc'), confirm: t('clearBasketConfirm'), className: 'btn-danger' };
     }
-    if (type === 'rejectProposal') {
-      return { title: t('rejectTitle'), desc: t('rejectDesc'), confirm: t('rejectConfirm') };
+    if (type === 'confirmOrder') {
+      return { title: t('confirmOrderTitle'), desc: t('confirmOrderDesc'), confirm: t('confirmOrderConfirm'), className: 'btn-primary' };
     }
-    return { title: t('resetTitle'), desc: t('resetDesc'), confirm: t('resetConfirm') };
+    if (type === 'deliver') {
+      return { title: t('deliverTitle'), desc: t('deliverDesc'), confirm: t('deliverConfirm'), className: 'btn-primary' };
+    }
+    return { title: t('resetTitle'), desc: t('resetDesc'), confirm: t('resetConfirm'), className: 'btn-danger' };
   }
 
   function updateConfirmText() {
@@ -1113,7 +1151,10 @@
     const button = $('[data-action="confirm-action"]');
     if (title) title.textContent = copy.title;
     if (desc) desc.textContent = copy.desc;
-    if (button) button.textContent = copy.confirm;
+    if (button) {
+      button.textContent = copy.confirm;
+      button.className = 'btn ' + copy.className;
+    }
   }
 
   function openConfirm(type, orderId) {
@@ -1123,65 +1164,54 @@
   }
 
   /* ------------------------------- workflow ------------------------------- */
-  function acceptProposal(orderId) {
-    const order = findOrder(orderId);
-    if (!order || order.status !== 'proposal') return;
-
-    order.items.forEach(function (item) {
-      if (item.proposedQty != null) {
-        item.qty = item.proposedQty;
-        delete item.proposedQty;
-      }
-    });
-    order.status = 'accepted';
-    order.updatedAt = nowISO();
-    order.history.push({ status: 'accepted', at: order.updatedAt, by: 'customer' });
-    saveOrders();
-
+  function refreshOrderViews(orderId) {
     renderAll();
-    if (document.getElementById('orderDialog').open) renderOrderDialog(order.id);
-    toast(t('acceptedToast'));
+    if (document.getElementById('orderDialog').open && state.currentOrderId === orderId) renderOrderDialog(orderId);
   }
 
-  function rejectProposal(orderId) {
+  function confirmOrder(orderId) {
     const order = findOrder(orderId);
-    if (!order || order.status !== 'proposal') return;
-
-    order.status = 'proposal_rejected';
-    order.updatedAt = nowISO();
-    order.history.push({ status: 'proposal_rejected', at: order.updatedAt, by: 'customer' });
+    if (!order || order.status !== 'new') return;
+    const timestamp = nowISO();
+    order.status = 'confirmed';
+    order.updatedAt = timestamp;
+    order.confirmedAt = timestamp;
+    order.history.push({ status: 'confirmed', at: timestamp, by: 'supplier', demo: false });
     saveOrders();
-
-    renderAll();
-    if (document.getElementById('orderDialog').open) renderOrderDialog(order.id);
-    toast(t('rejectedToast'));
+    refreshOrderViews(order.id);
+    toast(t('confirmOrderSuccess'));
   }
 
-  function advanceOrder(orderId) {
+  function advanceTo(orderId, status) {
     const order = findOrder(orderId);
     if (!order) return;
-    const nextByStatus = {
-      new: 'review',
-      accepted: 'confirmed',
-      confirmed: 'preparing',
-      preparing: 'ready',
-      ready: 'delivered'
-    };
-    const next = nextByStatus[order.status];
-    if (!next) return;
-
-    order.status = next;
-    order.updatedAt = nowISO();
-    order.history.push({ status: next, at: order.updatedAt, by: 'supplier' });
+    const allowedFrom = { confirmed: 'preparing', preparing: 'ready' };
+    if (allowedFrom[order.status] !== status) return;
+    const timestamp = nowISO();
+    order.status = status;
+    order.updatedAt = timestamp;
+    order[status + 'At'] = timestamp;
+    order.history.push({ status: status, at: timestamp, by: 'supplier', demo: false });
     saveOrders();
+    refreshOrderViews(order.id);
+    toast(status === 'preparing' ? t('prepareSuccess') : t('readySuccess'));
+  }
 
-    renderAll();
-    if (document.getElementById('orderDialog').open) renderOrderDialog(order.id);
-    toast(t('statusUpdated'));
+  function deliverOrder(orderId) {
+    const order = findOrder(orderId);
+    if (!order || order.status !== 'ready') return;
+    const timestamp = nowISO();
+    order.status = 'delivered';
+    order.updatedAt = timestamp;
+    order.deliveredAt = timestamp;
+    order.history.push({ status: 'delivered', at: timestamp, by: 'supplier', demo: false });
+    saveOrders();
+    refreshOrderViews(order.id);
+    toast(t('deliverSuccess'));
   }
 
   function resetDemo() {
-    state.orders = DATA.seedOrders(Date.now());
+    state.orders = normalizeOrders(DATA.seedOrders(Date.now()));
     saveOrders();
     state.basket = {};
     state.note = '';
@@ -1189,6 +1219,7 @@
     state.dashFilter = 'all';
     state.orderSearch = '';
     state.lastOrderId = null;
+    state.currentOrderId = null;
     saveBasket();
     saveNote();
     saveCustomer();
@@ -1206,8 +1237,10 @@
     if (pending.type === 'clearBasket') {
       clearBasket();
       toast(t('basketCleared'));
-    } else if (pending.type === 'rejectProposal') {
-      rejectProposal(pending.orderId);
+    } else if (pending.type === 'confirmOrder') {
+      confirmOrder(pending.orderId);
+    } else if (pending.type === 'deliver') {
+      deliverOrder(pending.orderId);
     } else {
       resetDemo();
     }
@@ -1309,20 +1342,6 @@
     if (document.getElementById('requestDialog').open) {
       updateRequestSummary();
     }
-    if (document.getElementById('proposalDialog').open && state.proposalOrderId) {
-      const noteInput = $('#proposalNote');
-      const noteValue = noteInput ? noteInput.value : '';
-      const values = {};
-      $$('.proposal-qty').forEach(function (input) {
-        values[input.getAttribute('data-id')] = input.value;
-      });
-      renderProposalItems(state.proposalOrderId);
-      $$('.proposal-qty').forEach(function (input) {
-        const value = values[input.getAttribute('data-id')];
-        if (value != null) input.value = value;
-      });
-      if (noteInput) noteInput.value = noteValue;
-    }
     updateConfirmText();
   }
 
@@ -1395,17 +1414,17 @@
         renderOrderDialog(element.getAttribute('data-id'));
         showDialog('orderDialog');
         break;
-      case 'accept-proposal':
-        acceptProposal(element.getAttribute('data-id'));
+      case 'confirm-order':
+        openConfirm('confirmOrder', element.getAttribute('data-id'));
         break;
-      case 'reject-proposal':
-        openConfirm('rejectProposal', element.getAttribute('data-id'));
+      case 'prepare':
+        advanceTo(element.getAttribute('data-id'), 'preparing');
         break;
-      case 'advance':
-        advanceOrder(element.getAttribute('data-id'));
+      case 'ready':
+        advanceTo(element.getAttribute('data-id'), 'ready');
         break;
-      case 'propose':
-        openProposalDialog(element.getAttribute('data-id'));
+      case 'deliver':
+        openConfirm('deliver', element.getAttribute('data-id'));
         break;
       case 'reset-demo':
         openConfirm('resetDemo');
@@ -1526,9 +1545,6 @@
     const requestForm = $('#requestForm');
     if (requestForm) requestForm.addEventListener('submit', submitRequest);
 
-    const proposalForm = $('#proposalForm');
-    if (proposalForm) proposalForm.addEventListener('submit', submitProposal);
-
     const skipLink = $('.skip-link');
     if (skipLink) {
       skipLink.addEventListener('click', function (event) {
@@ -1580,12 +1596,8 @@
       state.customer = storedCustomer;
     }
 
-    let storedOrders = readJSON(STORAGE.orders, null);
-    if (!Array.isArray(storedOrders)) {
-      storedOrders = DATA.seedOrders(Date.now());
-      writeJSON(STORAGE.orders, storedOrders);
-    }
-    state.orders = storedOrders;
+    state.orders = loadOrders();
+    writeJSON(STORAGE.orders, state.orders);
 
     state.view = parseRoute();
     wireEvents();
